@@ -1,12 +1,14 @@
 import { Queue } from 'bullmq';
 import 'dotenv/config';
 
-// 1. Connection settings for Redis
-export const redisConnection = {
-  host: process.env.REDIS_HOST || 'localhost',
-  port: Number(process.env.REDIS_PORT) || 6379,
-  maxRetriesPerRequest: null, // Required by BullMQ to prevent connection timeouts during long jobs
-};
+// 1. Connection settings for Redis (supports cloud rediss:// or local host/port)
+export const redisConnection = process.env.REDIS_URL
+  ? { url: process.env.REDIS_URL, maxRetriesPerRequest: null }
+  : {
+      host: process.env.REDIS_HOST || 'localhost',
+      port: Number(process.env.REDIS_PORT) || 6379,
+      maxRetriesPerRequest: null,
+    };
 
 export const INGEST_QUEUE_NAME = 'repo-ingestion';
 

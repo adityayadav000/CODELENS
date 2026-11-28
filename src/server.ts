@@ -12,7 +12,15 @@ import { Redis } from 'ioredis';
 import { redisConnection } from './queue.js';
 
 // Dedicated Redis client for fast in-memory caching
-const redisCache = new Redis(redisConnection);
+const redisCache = process.env.REDIS_URL 
+  ? new Redis(process.env.REDIS_URL) 
+  : new Redis(redisConnection);
+
+// In production, run the BullMQ worker in the same process so 1 free service handles everything!
+if (process.env.START_WORKER === 'true' || process.env.NODE_ENV === 'production') {
+  console.log('🔄 [Server] Auto-starting BullMQ Background Worker in same process...');
+  import('./worker.js');
+}
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
