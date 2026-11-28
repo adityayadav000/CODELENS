@@ -16,6 +16,14 @@ const redisCache = process.env.REDIS_URL
   ? new Redis(process.env.REDIS_URL) 
   : new Redis(redisConnection);
 
+redisCache.on('error', function onRedisCacheError(err: unknown) {
+  if (err && typeof err === 'object' && 'code' in err && (err as { code: string }).code === 'ECONNRESET') {
+    return;
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  console.warn('⚠️ [Redis Notice]', msg);
+});
+
 // In production, run the BullMQ worker in the same process so 1 free service handles everything!
 if (process.env.START_WORKER === 'true' || process.env.NODE_ENV === 'production') {
   console.log('🔄 [Server] Auto-starting BullMQ Background Worker in same process...');

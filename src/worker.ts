@@ -41,3 +41,10 @@ ingestWorker.on('completed', (job) => {
 ingestWorker.on('failed', (job, err) => {
   console.error(`❌ [Job ${job?.id}] Failed with error:`, err.message);
 });
+
+ingestWorker.on('error', function onWorkerError(err: Error) {
+  if (err && typeof err === 'object' && 'code' in err && (err as { code: string }).code === 'ECONNRESET') {
+    return;
+  }
+  console.warn('⚠️ [BullMQ Worker Notice]', err.message);
+});
