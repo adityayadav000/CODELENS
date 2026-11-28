@@ -1,6 +1,6 @@
 import { Worker, Job } from 'bullmq';
 import {
-  redisConnection,
+  createRedisClient,
   INGEST_QUEUE_NAME,
   type IngestJobData,
   type IngestJobProgress,
@@ -9,7 +9,7 @@ import { ingestRepoFromUrl } from './ingest-repo.js';
 
 console.log('🚀 [BullMQ Worker] Initializing background ingestion worker...');
 
-// 1. Create the BullMQ worker
+// 1. Create the BullMQ worker with its own dedicated Redis client
 export const ingestWorker = new Worker<IngestJobData>(
   INGEST_QUEUE_NAME,
   async (job: Job<IngestJobData>) => {
@@ -28,7 +28,7 @@ export const ingestWorker = new Worker<IngestJobData>(
     return result;
   },
   {
-    connection: redisConnection,
+    connection: createRedisClient(),
     concurrency: 2, // Process up to 2 repositories concurrently
   },
 );

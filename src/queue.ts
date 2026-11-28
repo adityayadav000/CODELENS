@@ -1,19 +1,32 @@
 import { Queue } from 'bullmq';
 import 'dotenv/config';
+import { Redis } from 'ioredis';
 
-// 1. Connection settings for Redis (supports cloud rediss:// or local host/port)
-export const redisConnection = process.env.REDIS_URL
-  ? {
-      url: process.env.REDIS_URL,
-      maxRetriesPerRequest: null,
-      enableReadyCheck: false,
-      tls: { rejectUnauthorized: false },
+// 1. Connection factory for Redis (supports cloud rediss:// or local host/port)
+export function createRedisClient(): Redis {
+  const client = process.env.REDIS_URL
+    ? new Redis(process.env.REDIS_URL, {
+        maxRetriesPerRequest: null,
+        tls: { rejectUnauthorized: false },
+      })
+    : new Redis({
+        host: process.env.REDIS_HOST || 'localhost',
+        port: Number(process.env.REDIS_PORT) || 6379,
+        maxRetriesPerRequest: null,
+      });
+
+  client.on('error', function onClientError(err: unknown) {
+    if (err && typeof err === 'object' && 'code' in err && (err as { code: string }).code === 'ECONNRESET') {
+      return;
     }
-  : {
-      host: process.env.REDIS_HOST || 'localhost',
-      port: Number(process.env.REDIS_PORT) || 6379,
-      maxRetriesPerRequest: null,
-    };
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn('⚠️ [Redis Connection Notice]', msg);
+  });
+
+  return client;
+}
+
+export const redisConnection = createRedisClient();
 
 export const INGEST_QUEUE_NAME = 'repo-ingestion';
 
@@ -31,14 +44,7 @@ export interface IngestJobProgress {
   total?: number;
 }
 
-// 4. The shared BullMQ Queue instance
+// 4. The shared BullMQ Queue instance with its own dedicated client
 export const ingestQueue = new Queue<IngestJobData>(INGEST_QUEUE_NAME, {
-  connection: redisConnection,
-});
-
-ingestQueue.on('error', function onQueueError(err: Error) {
-  if (err && typeof err === 'object' && 'code' in err && (err as { code: string }).code === 'ECONNRESET') {
-    return;
-  }
-  console.warn('⚠️ [BullMQ Queue Notice]', err.message);
+  connection: createRedisClient(),
 });
