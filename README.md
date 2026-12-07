@@ -3,6 +3,10 @@
 > **A Distributed, Self-Correcting Codebase Intelligence Engine**  
 > Built with Node.js, TypeScript, PostgreSQL (`pgvector`), Redis (`BullMQ`), and an Agentic Reflexion Loop.
 
+### 🌐 Live Demo
+**Try CodeLens Live:** [https://codelens-engine-rwmm.onrender.com](https://codelens-engine-rwmm.onrender.com)  
+*(Deployed on Render + Neon Serverless PostgreSQL + Upstash Redis. Free tier sleeps after 15 min of inactivity, so first load may take ~30–50s to wake up.)*
+
 ---
 
 ## 🏗️ System Architecture
