@@ -269,7 +269,7 @@ export async function ingestRepoFromUrl(
           ${piece.start_line},
           ${piece.end_line},
           ${piece.content},
-          to_tsvector('english', ${piece.content}),
+          
           ${contentHash},
           ${embeddingLiteral}::vector
         )

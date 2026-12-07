@@ -13,11 +13,7 @@ import { createRedisClient } from './queue.js';
 // Dedicated Redis client for fast in-memory caching
 const redisCache = createRedisClient();
 
-// In production, run the BullMQ worker in the same process so 1 free service handles everything!
-if (process.env.START_WORKER === 'true' || process.env.NODE_ENV === 'production') {
-  console.log('🔄 [Server] Auto-starting BullMQ Background Worker in same process...');
-  await import('./worker.js');
-}
+
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -211,11 +207,15 @@ app.post('/index', async (req, res) => {
     }
     const url = validUrl.toString();
 
-    // Push job to Redis queue (takes ~5 milliseconds!)
-    const job = await ingestQueue.add('index-repo', {
-      repoUrl: url.trim(),
-    });
-
+       // Push job to Redis queue (fail fast after 10s if Redis is unreachable)
+    const job = await Promise.race([
+      ingestQueue.add('index-repo', { repoUrl: url.trim() }),
+      new Promise<never>(function onTimeout(_resolve, reject) {
+        setTimeout(function rejectTimeout() {
+          reject(new Error('Redis queue timed out after 10s. Check REDIS_URL in Render.'));
+        }, 10000);
+      }),
+    ]);
     console.log(`📥 [API] Enqueued job ${job.id} for ${url.trim()}`);
 
     // Return 202 Accepted immediately
@@ -256,6 +256,12 @@ app.get('/index/status/:jobId', async (req, res) => {
   }
 });
 
-app.listen(PORT, () => {
+app.listen(PORT, '0.0.0.0', function onServerListen() {
   console.log(`CodeLens API running on http://localhost:${PORT}`);
+  if (process.env.START_WORKER === 'true' || process.env.NODE_ENV === 'production') {
+    console.log('🔄 [Server] Auto-starting BullMQ Background Worker in same process...');
+    import('./worker.js').catch(function onWorkerError(err) {
+      console.error('❌ Failed to start BullMQ Worker:', err);
+    });
+  }
 });

@@ -4,16 +4,25 @@ import { Redis } from 'ioredis';
 
 // 1. Connection factory for Redis (supports cloud rediss:// or local host/port)
 export function createRedisClient(): Redis {
-  const client = process.env.REDIS_URL
-    ? new Redis(process.env.REDIS_URL, {
+  const rawUrl = process.env.REDIS_URL?.trim();
+
+  const client = rawUrl
+    ? new Redis(rawUrl, {
         maxRetriesPerRequest: null,
-        tls: { rejectUnauthorized: false },
+        connectTimeout: 10000,
+        keepAlive: 10000,
+        tls: rawUrl.startsWith('rediss://') ? { rejectUnauthorized: false } : undefined,
       })
     : new Redis({
         host: process.env.REDIS_HOST || 'localhost',
         port: Number(process.env.REDIS_PORT) || 6379,
         maxRetriesPerRequest: null,
       });
+
+  client.on('ready', function onClientReady() {
+    const target = rawUrl ? new URL(rawUrl).hostname : 'localhost';
+    console.log(`✅ [Redis] Connected cleanly to ${target}`);
+  });
 
   client.on('error', function onClientError(err: unknown) {
     if (err && typeof err === 'object' && 'code' in err && (err as { code: string }).code === 'ECONNRESET') {
@@ -25,8 +34,6 @@ export function createRedisClient(): Redis {
 
   return client;
 }
-
-export const redisConnection = createRedisClient();
 
 export const INGEST_QUEUE_NAME = 'repo-ingestion';
 
@@ -47,4 +54,11 @@ export interface IngestJobProgress {
 // 4. The shared BullMQ Queue instance with its own dedicated client
 export const ingestQueue = new Queue<IngestJobData>(INGEST_QUEUE_NAME, {
   connection: createRedisClient(),
+});
+
+ingestQueue.on('error', function onQueueError(err: Error) {
+  if (err && typeof err === 'object' && 'code' in err && (err as { code: string }).code === 'ECONNRESET') {
+    return;
+  }
+  console.warn('⚠️ [BullMQ Queue Notice]', err.message);
 });
