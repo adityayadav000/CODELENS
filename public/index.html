@@ -160,10 +160,16 @@
 
           criticBox.style.background = ok ? '#e8f5e9' : '#ffebee';
           criticBox.style.borderColor = ok ? '#81c784' : '#e57373';
-          criticBox.innerHTML = `
-            <strong>Critic: ${ok ? 'PASS' : 'FAIL'}${ok ? attemptLabel : ''}</strong>
-            <p style="margin: 4px 0 0 0; font-size: 13px; color: #444;">${data.critic.notes || ''}</p>
-          `;
+                    criticBox.innerHTML = '';
+          const criticTitle = document.createElement('strong');
+          criticTitle.textContent = `Critic: ${ok ? 'PASS' : 'FAIL'}${ok ? attemptLabel : ''}`;
+          const criticNotes = document.createElement('p');
+          criticNotes.style.margin = '4px 0 0 0';
+          criticNotes.style.fontSize = '13px';
+          criticNotes.style.color = '#444';
+          criticNotes.textContent = data.critic.notes || '';
+          criticBox.appendChild(criticTitle);
+          criticBox.appendChild(criticNotes);
         } else {
           criticBox.innerText = 'Critic: (not in API response)';
         }

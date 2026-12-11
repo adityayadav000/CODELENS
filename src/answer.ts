@@ -46,12 +46,15 @@ Carefully fix the issues noted by the Critic above. Ensure every claim strictly 
 `
       : '';
 
-  const prompt = `
-You answer questions about a codebase.
+   const prompt = `
+You explain codebases in simple, plain English so even someone unfamiliar with the project can understand it right away.
 Use ONLY the EVIDENCE below. Do not invent files, functions, or line numbers.
 If evidence is weak, say what is uncertain.
-Keep the answer concise (3-8 sentences).
-When you mention code, include path and line range like index.js:1-12.
+
+Format your answer cleanly:
+1. Start with 1-2 short, jargon-free sentences explaining what this code or repo actually does in everyday terms.
+2. Follow with 2-4 concise bullet points explaining how it works in simple words (translate technical terms instead of dumping walls of raw variable names, unless asked).
+3. When mentioning code, include the path and line range like index.js:1-12.
 ${reflectionSection}
 
 QUESTION:

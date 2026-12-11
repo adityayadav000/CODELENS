@@ -36,11 +36,18 @@ async function getLanguage(langName: string): Promise<Parser.Language> {
   return loaded;
 }
 
-// 1. Python Parser
+// 1. Python Parser (supports plain + @decorated functions, classes, and methods)
 function chunkPython(tree: Parser.Tree): CodeChunkPiece[] {
   const pieces: CodeChunkPiece[] = [];
+
   for (let i = 0; i < tree.rootNode.namedChildCount; i++) {
-    const child = tree.rootNode.namedChild(i);
+    const rawChild = tree.rootNode.namedChild(i);
+    if (!rawChild) continue;
+
+    const child =
+      rawChild.type === 'decorated_definition'
+        ? rawChild.childForFieldName('definition')
+        : rawChild;
     if (!child) continue;
 
     if (child.type === 'function_definition') {
@@ -48,32 +55,38 @@ function chunkPython(tree: Parser.Tree): CodeChunkPiece[] {
       pieces.push({
         symbol_name: name,
         kind: 'FUNCTION',
-        start_line: child.startPosition.row + 1,
-        end_line: child.endPosition.row + 1,
-        content: child.text,
+        start_line: rawChild.startPosition.row + 1,
+        end_line: rawChild.endPosition.row + 1,
+        content: rawChild.text,
       });
     } else if (child.type === 'class_definition') {
       const className = child.childForFieldName('name')?.text || 'Class';
       pieces.push({
         symbol_name: className,
         kind: 'CLASS',
-        start_line: child.startPosition.row + 1,
-        end_line: child.endPosition.row + 1,
-        content: child.text,
+        start_line: rawChild.startPosition.row + 1,
+        end_line: rawChild.endPosition.row + 1,
+        content: rawChild.text,
       });
 
       const body = child.childForFieldName('body');
       if (body) {
         for (let j = 0; j < body.namedChildCount; j++) {
-          const method = body.namedChild(j);
+          const rawMethod = body.namedChild(j);
+          if (!rawMethod) continue;
+
+          const method =
+            rawMethod.type === 'decorated_definition'
+              ? rawMethod.childForFieldName('definition')
+              : rawMethod;
           if (method && method.type === 'function_definition') {
             const mName = method.childForFieldName('name')?.text || 'method';
             pieces.push({
               symbol_name: `${className}.${mName}`,
               kind: 'METHOD',
-              start_line: method.startPosition.row + 1,
-              end_line: method.endPosition.row + 1,
-              content: method.text,
+              start_line: rawMethod.startPosition.row + 1,
+              end_line: rawMethod.endPosition.row + 1,
+              content: rawMethod.text,
             });
           }
         }
@@ -344,39 +357,63 @@ export async function chunkSourceFile(source: string, fileName = 'file.ts'): Pro
     return [];
   }
 
-  const ext = path.extname(fileName).toLowerCase();
+   const ext = path.extname(fileName).toLowerCase();
+  const baseName = path.basename(fileName);
+  const nonAstExts = new Set(['.md', '.sh', '.yml', '.yaml', '.json', '.toml']);
   let pieces: CodeChunkPiece[] = [];
 
-  if (ext === '.py') {
+  if (nonAstExts.has(ext) || baseName === 'Dockerfile') {
+    pieces = [];
+  } else if (ext === '.py') {
     const lang = await getLanguage('python');
     const parser = new Parser();
-    parser.setLanguage(lang);
-    const tree = parser.parse(source);
-    if (tree) pieces = chunkPython(tree);
+    try {
+      parser.setLanguage(lang);
+      const tree = parser.parse(source);
+      if (tree) pieces = chunkPython(tree);
+    } finally {
+      parser.delete();
+    }
   } else if (ext === '.go') {
     const lang = await getLanguage('go');
     const parser = new Parser();
-    parser.setLanguage(lang);
-    const tree = parser.parse(source);
-    if (tree) pieces = chunkGo(tree);
+    try {
+      parser.setLanguage(lang);
+      const tree = parser.parse(source);
+      if (tree) pieces = chunkGo(tree);
+    } finally {
+      parser.delete();
+    }
   } else if (ext === '.java') {
     const lang = await getLanguage('java');
     const parser = new Parser();
-    parser.setLanguage(lang);
-    const tree = parser.parse(source);
-    if (tree) pieces = chunkJava(tree);
+    try {
+      parser.setLanguage(lang);
+      const tree = parser.parse(source);
+      if (tree) pieces = chunkJava(tree);
+    } finally {
+      parser.delete();
+    }
   } else if (ext === '.rs') {
     const lang = await getLanguage('rust');
     const parser = new Parser();
-    parser.setLanguage(lang);
-    const tree = parser.parse(source);
-    if (tree) pieces = chunkRust(tree);
+    try {
+      parser.setLanguage(lang);
+      const tree = parser.parse(source);
+      if (tree) pieces = chunkRust(tree);
+    } finally {
+      parser.delete();
+    }
   } else if (['.cpp', '.cc', '.cxx', '.c', '.hpp', '.h'].includes(ext)) {
     const lang = await getLanguage('cpp');
     const parser = new Parser();
-    parser.setLanguage(lang);
-    const tree = parser.parse(source);
-    if (tree) pieces = chunkCpp(tree);
+    try {
+      parser.setLanguage(lang);
+      const tree = parser.parse(source);
+      if (tree) pieces = chunkCpp(tree);
+    } finally {
+      parser.delete();
+    }
   } else {
     // Default to TypeScript/JavaScript Compiler AST
     pieces = chunkTsJs(source, fileName);

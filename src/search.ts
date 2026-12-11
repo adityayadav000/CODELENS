@@ -1,26 +1,30 @@
 import { sql } from './db.js';
 import { getEmbedding } from './embed.js';
 
+function buildKeywordTsQuery(question: string): string {
+  const words = question
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(function keepWord(w) {
+      return w.length >= 2;
+    });
+  return words.join(' | ');
+}
+
 export async function searchChunks(question: string, repoId?: string) {
   // 1. Convert question to a 384-dimensional vector
   const questionEmbedding = await getEmbedding(question);
 
-  // 2. Build the repository filter
+  // 2. Build the repository filter and OR-based keyword query
   const repoFilter = repoId ? sql`cm.repository_id = ${repoId}` : sql`TRUE`;
+  const orTerms = buildKeywordTsQuery(question);
+  const tsQueryExpr = orTerms
+    ? sql`to_tsquery('english', ${orTerms})`
+    : sql`plainto_tsquery('english', ${question})`;
 
-  // 3. Reciprocal Rank Fusion (RRF) — combine RANK positions, not raw scores
-  //
-  //    WHY: Vector scores (0.0–1.0) and ts_rank scores (0.0–0.06) are on
-  //    completely different scales. Adding them directly causes keyword noise
-  //    to drag down strong vector matches.
-  //
-  //    RRF fixes this by converting each score into a rank (1st, 2nd, 3rd...),
-  //    then combining ranks:  1/(60 + rank_vector) + 1/(60 + rank_keyword)
-  //
-  //    The constant 60 is from the original RRF paper (Cormack et al., 2009).
-  //    A chunk that ranks #1 in vector but has zero keyword match still scores
-  //    highly — keywords can only BOOST, never HURT.
-
+  // 3. Reciprocal Rank Fusion (RRF) using HNSW + GIN top-50 candidates
   const rows = await sql`
     WITH vector_ranked AS (
       SELECT
@@ -38,6 +42,8 @@ export async function searchChunks(question: string, repoId?: string) {
           ORDER BY created_at DESC
           LIMIT 1
         )
+      ORDER BY (c.embedding <=> ${JSON.stringify(questionEmbedding)}::vector) ASC
+      LIMIT 50
     ),
 
     keyword_ranked AS (
@@ -46,7 +52,7 @@ export async function searchChunks(question: string, repoId?: string) {
         ROW_NUMBER() OVER (
           ORDER BY ts_rank(
             coalesce(c.content_tsv, to_tsvector('english', c.content)),
-            plainto_tsquery('english', ${question})
+            ${tsQueryExpr}
           ) DESC
         ) AS k_rank
       FROM code_chunks c
@@ -58,6 +64,16 @@ export async function searchChunks(question: string, repoId?: string) {
           ORDER BY created_at DESC
           LIMIT 1
         )
+        AND coalesce(c.content_tsv, to_tsvector('english', c.content)) @@ ${tsQueryExpr}
+      LIMIT 50
+    ),
+
+    combined AS (
+      SELECT
+        coalesce(vr.id, kr.id) AS id,
+        (coalesce(1.0 / (20 + vr.v_rank), 0) + coalesce(1.0 / (120 + kr.k_rank), 0)) AS rrf_score
+      FROM vector_ranked vr
+      FULL OUTER JOIN keyword_ranked kr ON vr.id = kr.id
     )
 
     SELECT
@@ -70,24 +86,20 @@ export async function searchChunks(question: string, repoId?: string) {
       left(c.content, 300) AS content_preview,
       r.full_name AS repo_name,
 
-      -- Raw scores (for the UI citation cards)
       1 - (c.embedding <=> ${JSON.stringify(questionEmbedding)}::vector) AS meaning_score,
       coalesce(
         ts_rank(
           coalesce(c.content_tsv, to_tsvector('english', c.content)),
-          plainto_tsquery('english', ${question})
+          ${tsQueryExpr}
         ), 0
       ) AS keyword_score
 
-    FROM code_chunks c
+    FROM combined cb
+    JOIN code_chunks c ON c.id = cb.id
     JOIN commits cm ON c.commit_id = cm.id
     JOIN repositories r ON cm.repository_id = r.id
-    JOIN vector_ranked vr ON vr.id = c.id
-    JOIN keyword_ranked kr ON kr.id = c.id
 
-    ORDER BY
-      (1.0 / (20 + vr.v_rank)) + (1.0 / (120 + kr.k_rank)) DESC
-  
+    ORDER BY cb.rrf_score DESC
     LIMIT 5
   `;
 

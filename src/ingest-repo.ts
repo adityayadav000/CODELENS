@@ -25,6 +25,13 @@ const CODE_EXT = new Set([
   '.java',
   '.rs',
   '.cpp', '.cc', '.cxx', '.c', '.hpp', '.h',
+   '.md', '.sh', '.yml', '.yaml', '.json', '.toml',
+]);
+
+const SKIP_FILES = new Set([
+  'package-lock.json',
+  'yarn.lock',
+  'pnpm-lock.yaml',
 ]);
 
 export type ProgressCallback = (progress: IngestJobProgress) => Promise<void> | void;
@@ -78,9 +85,12 @@ async function listCodeFiles(dir: string): Promise<string[]> {
           continue; // do not enter these folders
         }
         await walk(full);
-      } else if (entry.isFile()) {
+            } else if (entry.isFile()) {
+        if (SKIP_FILES.has(entry.name)) {
+          continue;
+        }
         const ext = path.extname(entry.name).toLowerCase();
-        if (CODE_EXT.has(ext)) {
+        if (CODE_EXT.has(ext) || entry.name === 'Dockerfile') {
           out.push(full);
         }
       }
@@ -131,10 +141,17 @@ export async function ingestRepoFromUrl(
       console.error('git clone failed. Is git installed and on PATH?');
       throw err;
     }
-  } else {
-    console.log('Folder already exists — skip clone');
-  }
-
+    } else {
+    console.log('Folder already exists — pulling latest changes...');
+    try {
+      await execFileAsync('git', ['pull', '--ff-only'], {
+        cwd: localRoot,
+        windowsHide: true,
+      });
+    } catch (err) {
+      console.warn('git pull failed, using existing clone:', err);
+    }
+  }  // now it will see new pushed changes on github repo instead of seeing the old folder on disk and skip cloning
   // ----- repositories row (upsert by github_repo_id) -----
   const githubRepoId = githubIdFromUrl(repoUrl);
 
@@ -176,7 +193,7 @@ export async function ingestRepoFromUrl(
   }
 
   // ----- commits row = one indexed snapshot -----
-  const [commit] = await sql`
+   const [commit] = await sql`
     INSERT INTO commits (
       repository_id,
       sha,
@@ -185,14 +202,17 @@ export async function ingestRepoFromUrl(
       indexed_at
     ) VALUES (
       ${repo.id},
-      ${'ingest-' + name + '-' + Date.now()},
-      ${'Ingest ' + name},
+      ${realSha},
+      ${realMessage},
       now(),
       now()
     )
+    ON CONFLICT (repository_id, sha) DO UPDATE SET
+      message = EXCLUDED.message,
+      indexed_at = now()
     RETURNING id, sha
   `;
-
+  
   if (!commit) {
     throw new Error('Failed to insert commit');
   }
