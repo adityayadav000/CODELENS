@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import { sql } from './db.js';
 import { getEmbedding } from './embed.js';
+import { searchChunks, buildKeywordTsQuery } from './search.js';
 
 interface BenchmarkQuery {
   question: string;
@@ -112,9 +113,15 @@ async function evaluateStrategy(
 async function runEvaluation() {
   console.log('📊 Starting CodeLens Academic Benchmark Evaluation...\n');
 
-    // Strategy 1: Keyword-Only Search (scoped to latest commit per repo)
-  const keywordResults = await evaluateStrategy('Keyword-Only (FTS)', async (q) => {
-    return await sql`
+    
+   // Strategy 1: Keyword-Only Search (uses same OR tsquery as search.ts)
+  const keywordResults = await evaluateStrategy('Keyword-Only (FTS)', async function runKeyword(q) {
+    const orTerms = buildKeywordTsQuery(q);
+    const tsQueryExpr = orTerms
+      ? sql`to_tsquery('english', ${orTerms})`
+      : sql`plainto_tsquery('english', ${q})`;
+  
+  return await sql`
       SELECT c.path, c.symbol_name
       FROM code_chunks c
       JOIN commits cm ON c.commit_id = cm.id
@@ -147,45 +154,15 @@ async function runEvaluation() {
   });
 
    
-    // Strategy 3: CodeLens Hybrid Search (Reciprocal Rank Fusion)
-  const hybridResults = await evaluateStrategy('CodeLens Hybrid (RRF)', async (q) => {
-    const emb = await getEmbedding(q);
-    return await sql`
-      WITH scoped_chunks AS (
-        SELECT c.*
-        FROM code_chunks c
-        JOIN commits cm ON c.commit_id = cm.id
-        WHERE cm.id = (
-          SELECT id FROM commits
-          WHERE repository_id = cm.repository_id
-          ORDER BY created_at DESC LIMIT 1
-        )
-      ),
-      vector_ranked AS (
-        SELECT sc.id,
-          ROW_NUMBER() OVER (
-            ORDER BY (sc.embedding <=> ${JSON.stringify(emb)}::vector) ASC
-          ) AS v_rank
-        FROM scoped_chunks sc
-        WHERE sc.embedding IS NOT NULL
-      ),
-      keyword_ranked AS (
-        SELECT sc.id,
-          ROW_NUMBER() OVER (
-            ORDER BY ts_rank(
-              coalesce(sc.content_tsv, to_tsvector('english', sc.content)),
-              plainto_tsquery('english', ${q})
-            ) DESC
-          ) AS k_rank
-        FROM scoped_chunks sc
-      )
-      SELECT sc.path, sc.symbol_name
-      FROM scoped_chunks sc
-      JOIN vector_ranked vr ON vr.id = sc.id
-      JOIN keyword_ranked kr ON kr.id = sc.id
-      ORDER BY (1.0 / (20 + vr.v_rank)) + (1.0 / (120 + kr.k_rank)) DESC
-      LIMIT 5
-    `;
+      // Strategy 3: CodeLens Hybrid Search (calls real production searchChunks)
+  const hybridResults = await evaluateStrategy('CodeLens Hybrid (RRF)', async function runHybrid(q) {
+    const rows = await searchChunks(q);
+    return rows.map(function pickFields(r) {
+      return {
+        path: String(r.path),
+        symbol_name: r.symbol_name ? String(r.symbol_name) : null,
+      };
+    });
   });
 
   // Generate Academic Markdown Table

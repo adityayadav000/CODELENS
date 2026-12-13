@@ -1,7 +1,7 @@
 import { sql } from './db.js';
 import { getEmbedding } from './embed.js';
 
-function buildKeywordTsQuery(question: string): string {
+export function buildKeywordTsQuery(question: string): string {
   const words = question
     .toLowerCase()
     .replace(/[^a-z0-9_]+/g, ' ')

@@ -17,6 +17,7 @@ spec:
       containers:
         - name: api
           image: codelens:latest
+          imagePullPolicy: IfNotPresent
           command: ["npm", "run", "start"]
           ports:
             - containerPort: 3000

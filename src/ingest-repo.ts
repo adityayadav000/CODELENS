@@ -152,33 +152,7 @@ export async function ingestRepoFromUrl(
       console.warn('git pull failed, using existing clone:', err);
     }
   }  // now it will see new pushed changes on github repo instead of seeing the old folder on disk and skip cloning
-  // ----- repositories row (upsert by github_repo_id) -----
-  const githubRepoId = githubIdFromUrl(repoUrl);
-
-  const [repo] = await sql`
-    INSERT INTO repositories (
-      github_repo_id,
-      full_name,
-      clone_url,
-      default_branch,
-      status
-    ) VALUES (
-      ${githubRepoId},
-      ${'local/' + name},
-      ${repoUrl},
-      ${'main'},
-      ${'READY'}
-    )
-    ON CONFLICT (github_repo_id) DO UPDATE SET
-      full_name = EXCLUDED.full_name,
-      clone_url = EXCLUDED.clone_url,
-      updated_at = now()
-    RETURNING id, full_name
-  `;
-
-  if (!repo) {
-    throw new Error('Failed to insert repository');
-  }
+  
 
 // Get REAL git commit SHA and message
   let realSha = `sha-${Date.now()}`;
@@ -212,6 +186,34 @@ export async function ingestRepoFromUrl(
   if (files.length === 0) {
     console.log('No matching source files. Nothing to index.');
     return { filesIndexed: 0, chunksIndexed: 0 };
+  }
+
+  // ----- repositories row (upsert by github_repo_id) -----
+  const githubRepoId = githubIdFromUrl(repoUrl);
+
+  const [repo] = await sql`
+    INSERT INTO repositories (
+      github_repo_id,
+      full_name,
+      clone_url,
+      default_branch,
+      status
+    ) VALUES (
+      ${githubRepoId},
+      ${'local/' + name},
+      ${repoUrl},
+      ${'main'},
+      ${'READY'}
+    )
+    ON CONFLICT (github_repo_id) DO UPDATE SET
+      full_name = EXCLUDED.full_name,
+      clone_url = EXCLUDED.clone_url,
+      updated_at = now()
+    RETURNING id, full_name
+  `;
+
+  if (!repo) {
+    throw new Error('Failed to insert repository');
   }
   // ----- commits row = one indexed snapshot -----
    const [commit] = await sql`

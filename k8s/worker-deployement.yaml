@@ -17,6 +17,7 @@ spec:
       containers:
         - name: worker
           image: codelens:latest
+          imagePullPolicy: IfNotPresent
           command: ["npm", "run", "worker"]
           envFrom:
             - configMapRef:
