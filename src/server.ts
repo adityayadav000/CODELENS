@@ -16,6 +16,7 @@ const redisCache = createRedisClient();
 
 
 const app = express();
+app.set('trust proxy', 1);
 const PORT = Number(process.env.PORT) || 3000;
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -24,6 +25,33 @@ const __dirname = path.dirname(__filename);
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
 app.use(express.json());
+function createRateLimiter(name: string, maxRequests: number, windowSeconds: number) {
+  return async function rateLimitMiddleware(
+    req: express.Request,
+    res: express.Response,
+    next: express.NextFunction,
+  ) {
+    try {
+      const ip = req.ip || 'unknown';
+      const key = `ratelimit:${name}:${ip}`;
+
+      const count = await redisCache.incr(key);
+      if (count === 1) {
+        await redisCache.expire(key, windowSeconds);
+      }
+
+      if (count > maxRequests) {
+        res.status(429).json({
+          error: `Too many requests (limit: ${maxRequests} per ${Math.round(windowSeconds / 60)} min). Try again later.`,
+        });
+        return;
+      }
+    } catch (err) {
+      console.warn(`Rate limiter [${name}] skipped:`, err);
+    }
+    next();
+  };
+}
 
 app.get('/health', (_req, res) => {
   res.json({ ok: true });
@@ -60,7 +88,7 @@ app.get('/repos', async (_req, res) => {
   }
 });
 
-app.post('/ask', async (req, res) => {
+app.post('/ask',createRateLimiter('ask', 25, 3600), async (req, res) => {
   try {
        const question = req.body?.question;
     const repoId = req.body?.repoId ? String(req.body.repoId) : undefined; // <--- READ REPO ID
@@ -190,7 +218,7 @@ app.post('/ask', async (req, res) => {
 });
 
 // 1. PRODUCER: Queue a new repo ingestion job
-app.post('/index', async (req, res) => {
+app.post('/index',createRateLimiter('index', 5, 3600), async (req, res) => {
   try {
        const rawUrl = req.body?.url;
     let validUrl: URL;

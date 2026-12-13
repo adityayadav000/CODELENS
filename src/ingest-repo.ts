@@ -16,7 +16,7 @@ const execFileAsync = promisify(execFile);
 
 // Skip very large files (memory / embedding cost)
 const MAX_FILE_BYTES = 200_000;
-
+const MAX_FILES_PER_REPO = 150;
 // Only these extensions are treated as source code
 const CODE_EXT = new Set([
   '.js', '.ts', '.jsx', '.tsx', '.mjs', '.cjs',
@@ -191,7 +191,28 @@ export async function ingestRepoFromUrl(
   } catch (err) {
     console.warn('Could not read real git commit metadata, using fallback:', err);
   }
+// ----- Discover source files -----
+  const files = await listCodeFiles(localRoot);
+  console.log('Code files found:', files.length);
 
+  if (files.length > MAX_FILES_PER_REPO) {
+    throw new Error(
+      `Repository has ${files.length} files, which exceeds the ${MAX_FILES_PER_REPO}-file limit for this hosted demo.`,
+    );
+  }
+
+  // 2. Report Progress: Files Discovered
+  await onProgress?.({
+    stage: 'listing',
+    percent: 25,
+    message: `Discovered ${files.length} code files to index.`,
+    total: files.length,
+  });
+
+  if (files.length === 0) {
+    console.log('No matching source files. Nothing to index.');
+    return { filesIndexed: 0, chunksIndexed: 0 };
+  }
   // ----- commits row = one indexed snapshot -----
    const [commit] = await sql`
     INSERT INTO commits (
@@ -217,22 +238,7 @@ export async function ingestRepoFromUrl(
     throw new Error('Failed to insert commit');
   }
 
-  // ----- Discover source files -----
-  const files = await listCodeFiles(localRoot);
-  console.log('Code files found:', files.length);
-
-  // 2. Report Progress: Files Discovered
-  await onProgress?.({
-    stage: 'listing',
-    percent: 25,
-    message: `Discovered ${files.length} code files to index.`,
-    total: files.length,
-  });
-
-  if (files.length === 0) {
-    console.log('No matching source files. Nothing to index.');
-    return { filesIndexed: 0, chunksIndexed: 0 };
-  }
+  
 
   let fileIndex = 0;
   let totalChunks = 0;
