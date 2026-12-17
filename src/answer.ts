@@ -64,6 +64,15 @@ EVIDENCE:
 ${evidence}
 `.trim();
 
+    return await callGroq(prompt);
+}
+
+async function callGroq(prompt: string): Promise<string> {
+  const apiKey = process.env.GROQ_API_KEY;
+  if (!apiKey) {
+    return 'GROQ_API_KEY missing. Cannot draft an answer.';
+  }
+
   const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
     headers: {
@@ -88,6 +97,25 @@ ${evidence}
 
   const message = data.choices?.[0]?.message;
   const text = (message?.content || message?.reasoning || '').trim();
-
   return text || 'Model returned an empty answer.';
+}
+
+// Writes a direct, natural answer when search finds 0 relevant code chunks
+export async function draftNoMatchAnswer(question: string): Promise<string> {
+  const prompt = `
+The user asked a question about a code repository, and our search found NO matching code chunks above the relevance threshold.
+Answer the user's question directly and naturally in 1-2 plain-English sentences based on that fact:
+- If it's a yes/no question (like "Is X used?"), answer clearly ("No — there is no evidence that X is used in the indexed repository.").
+- If they asked how/where something works, state plainly that no matching code for it was found in the indexed files.
+- Never invent file names, line numbers, or features.
+
+QUESTION:
+${question}
+`.trim();
+
+  try {
+    return await callGroq(prompt);
+  } catch {
+    return 'No matching code for this question was found in the indexed repository.';
+  }
 }

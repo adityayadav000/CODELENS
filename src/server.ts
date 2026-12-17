@@ -4,7 +4,7 @@ import { searchChunks } from './search.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { critiqueAnswer } from './critic.js';
-import { draftAnswerFromEvidence } from './answer.js';
+import { draftAnswerFromEvidence, draftNoMatchAnswer } from './answer.js';
 import { ingestRepoFromUrl } from './ingest-repo.js';
 import { ingestQueue } from './queue.js';
 import { sql } from './db.js';
@@ -23,6 +23,18 @@ const __dirname = path.dirname(__filename);
 
 // Serve the simple UI from /public
 app.use(express.static(path.join(__dirname, '..', 'public')));
+
+// Allow cross-origin requests from our Vercel React frontend (CORS)
+app.use(function allowCors(req, res, next) {
+  res.setHeader('Access-Control-Allow-Origin', process.env.CORS_ORIGIN || '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  if (req.method === 'OPTIONS') {
+    res.sendStatus(204);
+    return;
+  }
+  next();
+});
 
 app.use(express.json());
 function createRateLimiter(name: string, maxRequests: number, windowSeconds: number) {
@@ -114,9 +126,27 @@ app.post('/ask',createRateLimiter('ask', 25, 3600), async (req, res) => {
     // Pass repoId to searchChunks so it only searches that repo!
     const rows = await searchChunks(question.trim(), repoId);
 
+        // Drop irrelevant matches (e.g. 0.05-0.07 noise when a topic doesn't exist in the repo)
+    const relevantRows = rows.filter(function isRelevant(row) {
+      return Number(row.meaning_score) >= 0.12 || Number(row.keyword_score) >= 0.03;
+    });
+
+    if (relevantRows.length === 0) {
+      res.json({
+        question,
+        answer: await draftNoMatchAnswer(question.trim()),
+        citations: [],
+        critic: { pass: true, notes: 'Abstained cleanly — no evidence met the minimum relevance threshold.' },
+        attempts: 0,
+        history: [],
+        cached: false,
+      });
+      return;
+    }
+
     
 
-    const citations = rows.map((row) => ({
+    const citations = relevantRows.map((row) => ({
       repo_name: row.repo_name,
       path: row.path,
       start_line: row.start_line,
@@ -127,11 +157,11 @@ app.post('/ask',createRateLimiter('ask', 25, 3600), async (req, res) => {
       preview: row.content_preview,
     }));
 
-     const evidenceChunks = rows.map((row) => ({
+     const evidenceChunks = relevantRows.map((row) => ({
       path: String(row.path),
       start_line: Number(row.start_line),
       end_line: Number(row.end_line),
-      content_preview: String(row.content ?? row.content_preview ?? ''),
+      content_preview: String(row.content ?? row.content_preview ?? '').slice(0, 800),
     }));
 
     // ===== AGENTIC REFLEXION LOOP =====
@@ -158,10 +188,11 @@ app.post('/ask',createRateLimiter('ask', 25, 3600), async (req, res) => {
         );
       } catch (err) {
         console.error(`Draft attempt ${attempts} failed:`, err);
-        answer =
-          rows.length === 0
+                answer =
+          previousDraft ||
+          (relevantRows.length === 0
             ? 'I could not find relevant code for this question.'
-            : 'LLM drafting unavailable.';
+            : 'LLM drafting unavailable.');
         break;
       }
 
