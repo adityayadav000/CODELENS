@@ -161,7 +161,7 @@ app.post('/ask',createRateLimiter('ask', 25, 3600), async (req, res) => {
       path: String(row.path),
       start_line: Number(row.start_line),
       end_line: Number(row.end_line),
-      content_preview: String(row.content ?? row.content_preview ?? '').slice(0, 800),
+      content_preview: String(row.content ?? row.content_preview ?? '').slice(0, 1200),
     }));
 
     // ===== AGENTIC REFLEXION LOOP =====

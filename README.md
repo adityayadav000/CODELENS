@@ -180,3 +180,4 @@ npm run eval
 * **Same-Model Critic:** Both Writer and Critic currently use `openai/gpt-oss-20b` on Groq.
 * **Small Benchmark Dataset:** The `npm run eval` ablation uses an 8-query starter dataset (the table above reflects baseline runs prior to the `OR`-based FTS update; re-run `npm run eval` against your local DB for updated metrics).
 * **Hosted Demo Guardrails:** The public Render demo enforces Redis rate limiting and a `150`-file cap per repository to stay within free-tier RAM and API limits.
+* **Deployment vs Local IaC:** Live demo runs on Vercel + Render + Neon + Upstash; `k8s/` and `terraform/` are included for local Docker Desktop orchestration and IaC practice.

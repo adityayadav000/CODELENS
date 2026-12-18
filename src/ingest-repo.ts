@@ -114,7 +114,29 @@ export async function ingestRepoFromUrl(
   const localRoot = path.join(process.cwd(), 'local-repos', folder);
   console.log('Repo URL:', repoUrl);
   console.log('Local path:', localRoot);
-
+  // 0. Check repo size via GitHub API BEFORE running git clone
+  const MAX_REPO_KB = 15_000; // ~15 MB cap
+  try {
+    const metaRes = await fetch(`https://api.github.com/repos/${owner}/${name}`, {
+      headers: { 'User-Agent': 'CodeLens-Indexer' },
+    });
+    if (metaRes.status === 404) {
+      throw new Error(`Repository "${owner}/${name}" not found (or is private).`);
+    }
+    if (metaRes.ok) {
+      const meta = (await metaRes.json()) as { size?: number };
+      if (typeof meta.size === 'number' && meta.size > MAX_REPO_KB) {
+        throw new Error(
+          `Repository is ${Math.round(meta.size / 1024)} MB, exceeding the 15 MB limit for this hosted demo.`,
+        );
+      }
+    }
+  } catch (err) {
+    if (err instanceof Error && (err.message.includes('not found') || err.message.includes('limit'))) {
+      throw err;
+    }
+    console.warn('GitHub pre-check skipped:', err);
+  }
   // 1. Report Progress: Starting Clone
   await onProgress?.({
     stage: 'cloning',
@@ -200,7 +222,7 @@ export async function ingestRepoFromUrl(
       status
     ) VALUES (
       ${githubRepoId},
-      ${'local/' + name},
+      ${`${owner}/${name}`},
       ${repoUrl},
       ${'main'},
       ${'READY'}
